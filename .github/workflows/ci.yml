@@ -80,7 +80,7 @@ jobs:
 
           foreach ($target in $namespaceTargets) {
             $escapedNamespace = [regex]::Escape($target.Namespace)
-            $namespacePattern = "(?m)^\\s*namespace\\s+$escapedNamespace\\s*(?:;|\\{)"
+            $namespacePattern = '(?m)^\s*namespace\s+$escapedNamespace\s*(?:;|\{)'
             $matchingFiles = @(
               Get-ChildItem -Path $decompiled -Filter "*.cs" -Recurse | Where-Object {
                 (Get-Content -LiteralPath $_.FullName -Raw) -match $namespacePattern
@@ -100,7 +100,7 @@ jobs:
           $recoveredSources = Get-ChildItem -Path ".\\source\\NTE-GUITAR-3.4.0\\Models", ".\\source\\NTE-GUITAR-3.4.0\\Piano\\Models" -Filter "*.cs" -Recurse
           $recoveredText = ($recoveredSources | ForEach-Object { Get-Content -LiteralPath $_.FullName -Raw }) -join "`n"
           foreach ($requiredType in @("RawMidiNote", "PianoLayoutProfile", "PianoCompileOptions", "PianoCompileResult")) {
-            if ($recoveredText -notmatch "(?m)\\b(class|record|struct|enum|interface)\\s+$requiredType\\b") {
+            if ($recoveredText -notmatch '(?m)\b(class|record|struct|enum|interface)\s+$requiredType\b') {
               throw "Required model type $requiredType was not recovered from the official release."
             }
           }
