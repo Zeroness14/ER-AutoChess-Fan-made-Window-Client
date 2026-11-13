@@ -73,6 +73,40 @@ jobs:
           & $ilspy --disable-updatecheck --ignore-decompilation-errors --nested-directories -p -o $decompiled $appAssembly.FullName
           if ($LASTEXITCODE -ne 0) { throw "ILSpy could not decompile the official application assembly." }
 
+          $officialModels = Join-Path $decompiled "MidiAutoPlayer\\Models"
+          $officialPianoModels = Join-Path $decompiled "MidiAutoPlayer\\Piano\\Models"
+          if (-not (Test-Path -LiteralPath $officialModels)) {
+            throw "The official decompilation did not produce MidiAutoPlayer\\Models."
+          }
+          if (-not (Test-Path -LiteralPath $officialPianoModels)) {
+            throw "The official decompilation did not produce MidiAutoPlayer\\Piano\\Models."
+          }
+
+          $mainModelFiles = @(Get-ChildItem -LiteralPath $officialModels -Filter "*.cs" -File)
+          $pianoModelFiles = @(Get-ChildItem -LiteralPath $officialPianoModels -Filter "*.cs" -File)
+          if ($mainModelFiles.Count -eq 0 -or $pianoModelFiles.Count -eq 0) {
+            throw "One or both official model folders contain no C# source files."
+          }
+
+          $mainModelTarget = ".\\source\\NTE-GUITAR-3.4.0\\Models"
+          $pianoModelTarget = ".\\source\\NTE-GUITAR-3.4.0\\Piano\\Models"
+          New-Item -ItemType Directory -Path $mainModelTarget, $pianoModelTarget -Force | Out-Null
+          Copy-Item -Path (Join-Path $officialModels "*") -Destination $mainModelTarget -Recurse -Force
+          Copy-Item -Path (Join-Path $officialPianoModels "*") -Destination $pianoModelTarget -Recurse -Force
+
+          foreach ($requiredFile in @(
+            ".\\source\\NTE-GUITAR-3.4.0\\Models\\RawMidiNote.cs",
+            ".\\source\\NTE-GUITAR-3.4.0\\Piano\\Models\\PianoLayoutProfile.cs",
+            ".\\source\\NTE-GUITAR-3.4.0\\Piano\\Models\\PianoCompileOptions.cs",
+            ".\\source\\NTE-GUITAR-3.4.0\\Piano\\Models\\PianoCompileResult.cs"
+          )) {
+            if (-not (Test-Path -LiteralPath $requiredFile)) {
+              throw "A required model source file was not recovered: $requiredFile"
+            }
+          }
+
+          Write-Host "Recovered $($mainModelFiles.Count) main model files and $($pianoModelFiles.Count) piano model files."
+
           $typeListPath = Join-Path $PWD "official-type-list.txt"
           & $ilspy --disable-updatecheck -l c $appAssembly.FullName | Out-File -FilePath $typeListPath -Encoding utf8
           if ($LASTEXITCODE -ne 0) { throw "Could not list types from the official application assembly." }
