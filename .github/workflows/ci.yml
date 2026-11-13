@@ -94,6 +94,17 @@ jobs:
           Copy-Item -Path (Join-Path $officialModels "*") -Destination $mainModelTarget -Recurse -Force
           Copy-Item -Path (Join-Path $officialPianoModels "*") -Destination $pianoModelTarget -Recurse -Force
 
+          $removedDecompilerArtifacts = 0
+          foreach ($modelFile in Get-ChildItem -Path $mainModelTarget, $pianoModelTarget -Filter "*.cs" -Recurse -File) {
+            $originalText = [IO.File]::ReadAllText($modelFile.FullName)
+            $cleanText = [regex]::Replace($originalText, '(?m)^[ 	]*base\._002Ector\(\);[ 	]*(?:\r?\n|$)', '')
+            if ($cleanText -ne $originalText) {
+              [IO.File]::WriteAllText($modelFile.FullName, $cleanText, [Text.UTF8Encoding]::new($false))
+              $removedDecompilerArtifacts++
+            }
+          }
+          Write-Host "Removed $removedDecompilerArtifacts invalid decompiler constructor artifacts."
+
           foreach ($requiredFile in @(
             ".\\source\\NTE-GUITAR-3.4.0\\Models\\RawMidiNote.cs",
             ".\\source\\NTE-GUITAR-3.4.0\\Piano\\Models\\PianoLayoutProfile.cs",
