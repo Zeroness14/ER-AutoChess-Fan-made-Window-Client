@@ -73,37 +73,46 @@ jobs:
           & $ilspy --disable-updatecheck --ignore-decompilation-errors --nested-directories -p -o $decompiled $appAssembly.FullName
           if ($LASTEXITCODE -ne 0) { throw "ILSpy could not decompile the official application assembly." }
 
-          $namespaceTargets = @(
-            @{ Namespace = "MidiAutoPlayer.Models"; Destination = ".\\source\\NTE-GUITAR-3.4.0\\Models" },
-            @{ Namespace = "MidiAutoPlayer.Piano.Models"; Destination = ".\\source\\NTE-GUITAR-3.4.0\\Piano\\Models" }
+          $typeListPath = Join-Path $PWD "official-type-list.txt"
+          & $ilspy --disable-updatecheck -l c $appAssembly.FullName | Out-File -FilePath $typeListPath -Encoding utf8
+          if ($LASTEXITCODE -ne 0) { throw "Could not list types from the official application assembly." }
+
+          $singleOutput = Join-Path $PWD "official-decompiled-single"
+          & $ilspy --disable-updatecheck -o $singleOutput $appAssembly.FullName
+          if ($LASTEXITCODE -ne 0) { throw "Could not create single-file decompilation output." }
+
+          $sourceFiles = @(
+            Get-ChildItem -Path $decompiled, $singleOutput -Filter "*.cs" -Recurse -ErrorAction SilentlyContinue
           )
-
-          foreach ($target in $namespaceTargets) {
-            $escapedNamespace = [regex]::Escape($target.Namespace)
-            $namespacePattern = '(?m)^\s*namespace\s+$escapedNamespace\s*(?:;|\{)'
-            $matchingFiles = @(
-              Get-ChildItem -Path $decompiled -Filter "*.cs" -Recurse | Where-Object {
-                (Get-Content -LiteralPath $_.FullName -Raw) -match $namespacePattern
-              }
-            )
-            if ($matchingFiles.Count -eq 0) {
-              throw "No decompiled C# files were found for namespace $($target.Namespace)."
-            }
-
-            New-Item -ItemType Directory -Path $target.Destination -Force | Out-Null
-            foreach ($file in $matchingFiles) {
-              Copy-Item -LiteralPath $file.FullName -Destination $target.Destination -Force
-            }
-            Write-Host "Recovered $($matchingFiles.Count) files for $($target.Namespace)."
+          $diagnostics = @(
+            "Decompiled C# file count: $($sourceFiles.Count)",
+            "Decompiled source file paths:"
+          )
+          $diagnostics += $sourceFiles | ForEach-Object { $_.FullName }
+          $diagnostics += "Matches for model names and namespaces:"
+          if ($sourceFiles.Count -gt 0) {
+            $hits = Select-String -Path $sourceFiles.FullName -Pattern 'RawMidiNote|PianoLayoutProfile|PianoCompileOptions|PianoCompileResult|MidiAutoPlayer.Models|MidiAutoPlayer.Piano.Models'
+            $diagnostics += $hits | ForEach-Object { "$($_.Path):$($_.LineNumber): $($_.Line.Trim())" }
           }
+          Set-Content -LiteralPath ".\decompilation-diagnostics.txt" -Value $diagnostics -Encoding utf8
 
-          $recoveredSources = Get-ChildItem -Path ".\\source\\NTE-GUITAR-3.4.0\\Models", ".\\source\\NTE-GUITAR-3.4.0\\Piano\\Models" -Filter "*.cs" -Recurse
-          $recoveredText = ($recoveredSources | ForEach-Object { Get-Content -LiteralPath $_.FullName -Raw }) -join "`n"
-          foreach ($requiredType in @("RawMidiNote", "PianoLayoutProfile", "PianoCompileOptions", "PianoCompileResult")) {
-            if ($recoveredText -notmatch '(?m)\b(class|record|struct|enum|interface)\s+$requiredType\b') {
-              throw "Required model type $requiredType was not recovered from the official release."
-            }
-          }
+          Write-Host "Official assembly class list:"
+          Get-Content -LiteralPath $typeListPath | Select-String -Pattern 'Models|RawMidiNote|PianoLayoutProfile|PianoCompileOptions|PianoCompileResult' | ForEach-Object { Write-Host $_ }
+          Write-Host "Decompilation diagnostics:"
+          Get-Content -LiteralPath ".\decompilation-diagnostics.txt" | Select-Object -First 120 | ForEach-Object { Write-Host $_ }
+
+      - name: Upload decompilation diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: NTE-GUITAR-v3.4.0-decompilation-diagnostics
+          path: |
+            official-type-list.txt
+            decompilation-diagnostics.txt
+            official-decompiled-source/
+            official-decompiled-single/
+          if-no-files-found: warn
+          retention-days: 7
 
       - name: Restore NuGet packages
         shell: pwsh
