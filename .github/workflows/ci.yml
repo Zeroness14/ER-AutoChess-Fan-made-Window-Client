@@ -7,7 +7,7 @@ on:
     branches:
       - main
     paths:
-      - "NTE-GUITAR-3.4.0-GitHub-Actions-KR.zip"
+      - "NTE-GUITAR-3.4.0-Korean-source-FIXED.zip"
 
 permissions:
   contents: read
@@ -28,7 +28,7 @@ jobs:
       - name: Extract source ZIP
         shell: pwsh
         run: |
-          Expand-Archive -LiteralPath ".\NTE-GUITAR-3.4.0-GitHub-Actions-KR.zip" -DestinationPath ".\source" -Force
+          Expand-Archive -LiteralPath ".\NTE-GUITAR-3.4.0-Korean-source-FIXED.zip" -DestinationPath ".\source" -Force
 
           if (-not (Test-Path ".\source\NTE-GUITAR-3.4.0\NTE-GUITAR.csproj")) {
             throw "Project file not found!"
@@ -37,8 +37,7 @@ jobs:
       - name: Publish Windows x64
         shell: pwsh
         run: |
-          Set-Location ".\source\NTE-GUITAR-3.4.0"
-          ./scripts/Publish-Lite.ps1
+          & ".\source\NTE-GUITAR-3.4.0\scripts\Publish-Lite.ps1"
 
       - name: Upload build artifacts
         uses: actions/upload-artifact@v4
