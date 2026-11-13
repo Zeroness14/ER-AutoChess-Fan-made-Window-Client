@@ -1,0 +1,56 @@
+name: Reference decompile v3.4.0
+
+on:
+  push:
+    branches:
+      - build/restore-missing-models
+    paths:
+      - ".github/workflows/reference-decompile.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  decompile:
+    runs-on: windows-latest
+    steps:
+      - name: Download official v3.4.0 Windows release
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          Invoke-WebRequest -Uri "https://github.com/xunfenghua/NTE-GUITAR/releases/download/v3.4.0/NTE-GUITAR-Lite-v3.4.0-win-x64.zip" -OutFile ".\reference.zip"
+          Expand-Archive -LiteralPath ".\reference.zip" -DestinationPath ".\reference" -Force
+          Get-ChildItem ".\reference" -Recurse | Select-Object FullName, Length | Out-File ".\reference-files.txt"
+
+      - name: Install ILSpy command line
+        shell: pwsh
+        run: |
+          dotnet tool install ilspycmd --tool-path ".\tools"
+          if (-not (Test-Path ".\tools\ilspycmd.exe")) { throw "ilspycmd was not installed." }
+
+      - name: Decompile official executable
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $exe = Get-ChildItem ".\reference" -Recurse -Filter "NTE-GUITAR.exe" | Select-Object -First 1
+          if (-not $exe) { throw "NTE-GUITAR.exe was not found in the official release." }
+          & ".\tools\ilspycmd.exe" -l c $exe.FullName 2>&1 | Out-File ".\type-list.txt" -Encoding utf8
+          if ($LASTEXITCODE -ne 0) { throw "ILSpy could not list types in the executable." }
+          & ".\tools\ilspycmd.exe" -p -o ".\decompiled" $exe.FullName
+          if ($LASTEXITCODE -ne 0) { throw "ILSpy decompilation failed." }
+          Get-ChildItem ".\decompiled" -Recurse -Filter "*.cs" |
+            Select-String -Pattern "namespace MidiAutoPlayer(\.Piano)?\.Models|RawMidiNote|PianoLayoutProfile" |
+            Out-File ".\model-type-matches.txt" -Encoding utf8
+
+      - name: Upload decompiled reference files
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: NTE-GUITAR-v3.4.0-reference-decompile
+          path: |
+            reference-files.txt
+            type-list.txt
+            model-type-matches.txt
+            decompiled/
+          if-no-files-found: warn
+          retention-days: 7
