@@ -1,13 +1,13 @@
-
 name: NTE-GUITAR Windows x64 Package
 
 on:
   workflow_dispatch:
   push:
     branches:
-      - main
+      - "**"
     paths:
-      - "NTE-GUITAR-3.4.0-Korean-source-FIXED.zip"
+      - ".github/workflows/ci.yml"
+      - "NTE-GUITAR-3.4.0-Korean-source.zip"
 
 permissions:
   contents: read
@@ -15,7 +15,6 @@ permissions:
 jobs:
   build:
     runs-on: windows-latest
-
     steps:
       - name: Checkout source
         uses: actions/checkout@v4
@@ -25,19 +24,28 @@ jobs:
         with:
           dotnet-version: 8.0.x
 
-      - name: Extract source ZIP
+      - name: Extract original Korean source
         shell: pwsh
         run: |
-          Expand-Archive -LiteralPath ".\NTE-GUITAR-3.4.0-Korean-source-FIXED.zip" -DestinationPath ".\source" -Force
-
-          if (-not (Test-Path ".\source\NTE-GUITAR-3.4.0\NTE-GUITAR.csproj")) {
-            throw "Project file not found!"
+          Expand-Archive -LiteralPath ".\\NTE-GUITAR-3.4.0-Korean-source.zip" -DestinationPath ".\\source" -Force
+          if (-not (Test-Path ".\\source\\NTE-GUITAR-3.4.0\\NTE-GUITAR.csproj")) {
+            Get-ChildItem -Path ".\\source" -Recurse -Filter NTE-GUITAR.csproj | Select-Object -ExpandProperty FullName
+            throw "NTE-GUITAR.csproj was not found at the expected path."
           }
 
-      - name: Publish Windows x64
+      - name: Restore NuGet packages
+        shell: pwsh
+        run: dotnet restore ".\\source\\NTE-GUITAR-3.4.0\\NTE-GUITAR.csproj"
+
+      - name: Build Release
+        shell: pwsh
+        run: dotnet build ".\\source\\NTE-GUITAR-3.4.0\\NTE-GUITAR.csproj" -c Release --no-restore
+
+      - name: Publish Windows x64 Lite package
         shell: pwsh
         run: |
-          & ".\source\NTE-GUITAR-3.4.0\scripts\Publish-Lite.ps1"
+          Set-Location ".\\source\\NTE-GUITAR-3.4.0"
+          .\\scripts\\Publish-Lite.ps1
 
       - name: Upload build artifacts
         uses: actions/upload-artifact@v4
