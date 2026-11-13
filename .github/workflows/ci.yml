@@ -19,18 +19,90 @@ jobs:
       - name: Checkout source
         uses: actions/checkout@v4
 
-      - name: Install .NET 8 SDK
+      - name: Install .NET SDKs
         uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: 8.0.x
+          dotnet-version: |
+            8.0.x
+            10.0.x
 
       - name: Extract original Korean source
         shell: pwsh
         run: |
           Expand-Archive -LiteralPath ".\\NTE-GUITAR-3.4.0-Korean-source.zip" -DestinationPath ".\\source" -Force
-          if (-not (Test-Path ".\\source\\NTE-GUITAR-3.4.0\\NTE-GUITAR.csproj")) {
+          $project = ".\\source\\NTE-GUITAR-3.4.0\\NTE-GUITAR.csproj"
+          if (-not (Test-Path $project)) {
             Get-ChildItem -Path ".\\source" -Recurse -Filter NTE-GUITAR.csproj | Select-Object -ExpandProperty FullName
             throw "NTE-GUITAR.csproj was not found at the expected path."
+          }
+
+      - name: Recover omitted model sources from official v3.4.0 release
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $releaseUrl = "https://github.com/xunfenghua/NTE-GUITAR/releases/download/v3.4.0/NTE-GUITAR-Lite-v3.4.0-win-x64.zip"
+          $expectedSha256 = "1e2ec35bbf1a3914878db4fc4a87c3a2371af878c0c43f7b9fb0a36748c96636"
+          $releaseZip = Join-Path $PWD "official-v3.4.0-win-x64.zip"
+          Invoke-WebRequest -Uri $releaseUrl -OutFile $releaseZip
+          $actualSha256 = (Get-FileHash -LiteralPath $releaseZip -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actualSha256 -ne $expectedSha256) {
+            throw "Official release SHA-256 mismatch. Expected $expectedSha256, got $actualSha256"
+          }
+
+          Expand-Archive -LiteralPath $releaseZip -DestinationPath ".\\official-release" -Force
+          $officialExe = Get-ChildItem -Path ".\\official-release" -Filter "NTE-GUITAR.exe" -Recurse | Select-Object -First 1
+          if (-not $officialExe) {
+            throw "NTE-GUITAR.exe was not found in the verified official release archive."
+          }
+
+          dotnet tool install ilspycmd --version 11.0.0.9375 --tool-path ".\\.tools"
+          if ($LASTEXITCODE -ne 0) { throw "Could not install ILSpy command-line decompiler." }
+          $ilspy = Join-Path $PWD ".\\.tools\\ilspycmd.exe"
+          $assemblyDump = Join-Path $PWD ".\\official-assembly-dump"
+          $decompiled = Join-Path $PWD ".\\official-decompiled-source"
+
+          & $ilspy --disable-updatecheck --dump-package -o $assemblyDump $officialExe.FullName
+          if ($LASTEXITCODE -ne 0) { throw "Could not extract managed assemblies from the official single-file release." }
+
+          $appAssembly = Get-ChildItem -Path $assemblyDump -Filter "NTE-GUITAR.dll" -Recurse | Select-Object -First 1
+          if (-not $appAssembly) {
+            Get-ChildItem -Path $assemblyDump -Recurse | Select-Object -ExpandProperty FullName
+            throw "NTE-GUITAR.dll was not found in the extracted official release."
+          }
+
+          & $ilspy --disable-updatecheck --ignore-decompilation-errors --nested-directories -p -o $decompiled $appAssembly.FullName
+          if ($LASTEXITCODE -ne 0) { throw "ILSpy could not decompile the official application assembly." }
+
+          $namespaceTargets = @(
+            @{ Namespace = "MidiAutoPlayer.Models"; Destination = ".\\source\\NTE-GUITAR-3.4.0\\Models" },
+            @{ Namespace = "MidiAutoPlayer.Piano.Models"; Destination = ".\\source\\NTE-GUITAR-3.4.0\\Piano\\Models" }
+          )
+
+          foreach ($target in $namespaceTargets) {
+            $escapedNamespace = [regex]::Escape($target.Namespace)
+            $namespacePattern = "(?m)^\\s*namespace\\s+$escapedNamespace\\s*(?:;|\\{)"
+            $matchingFiles = @(
+              Get-ChildItem -Path $decompiled -Filter "*.cs" -Recurse | Where-Object {
+                (Get-Content -LiteralPath $_.FullName -Raw) -match $namespacePattern
+              }
+            )
+            if ($matchingFiles.Count -eq 0) {
+              throw "No decompiled C# files were found for namespace $($target.Namespace)."
+            }
+
+            New-Item -ItemType Directory -Path $target.Destination -Force | Out-Null
+            foreach ($file in $matchingFiles) {
+              Copy-Item -LiteralPath $file.FullName -Destination $target.Destination -Force
+            }
+            Write-Host "Recovered $($matchingFiles.Count) files for $($target.Namespace)."
+          }
+
+          $recoveredSources = Get-ChildItem -Path ".\\source\\NTE-GUITAR-3.4.0\\Models", ".\\source\\NTE-GUITAR-3.4.0\\Piano\\Models" -Filter "*.cs" -Recurse
+          $recoveredText = ($recoveredSources | ForEach-Object { Get-Content -LiteralPath $_.FullName -Raw }) -join "`n"
+          foreach ($requiredType in @("RawMidiNote", "PianoLayoutProfile", "PianoCompileOptions", "PianoCompileResult")) {
+            if ($recoveredText -notmatch "(?m)\\b(class|record|struct|enum|interface)\\s+$requiredType\\b") {
+              throw "Required model type $requiredType was not recovered from the official release."
+            }
           }
 
       - name: Restore NuGet packages
