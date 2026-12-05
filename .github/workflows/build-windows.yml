@@ -31,6 +31,8 @@ jobs:
           $secure = ConvertTo-SecureString $password -AsPlainText -Force
           Export-PfxCertificate -Cert $cert -FilePath $pfx -Password $secure -Force | Out-Null
           Export-Certificate -Cert $cert -FilePath $cer -Force | Out-Null
+          Import-Certificate -FilePath $cer -CertStoreLocation 'Cert:\CurrentUser\Root' | Out-Null
+          Import-Certificate -FilePath $cer -CertStoreLocation 'Cert:\CurrentUser\TrustedPublisher' | Out-Null
           "PFX_PATH=$pfx" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
           "PFX_PASSWORD=$password" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
           "CERT_THUMBPRINT=$($cert.Thumbprint)" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
@@ -63,5 +65,7 @@ jobs:
         run: |
           if ($env:PFX_PATH -and (Test-Path $env:PFX_PATH)) { Remove-Item $env:PFX_PATH -Force }
           if ($env:CERT_THUMBPRINT) {
-            Get-ChildItem Cert:\CurrentUser\My | Where-Object Thumbprint -eq $env:CERT_THUMBPRINT | Remove-Item -Force
+            foreach ($store in @('My','Root','TrustedPublisher')) {
+              Get-ChildItem "Cert:\CurrentUser\$store" -ErrorAction SilentlyContinue | Where-Object Thumbprint -eq $env:CERT_THUMBPRINT | Remove-Item -Force
+            }
           }
