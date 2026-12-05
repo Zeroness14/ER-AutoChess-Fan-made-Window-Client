@@ -1,0 +1,133 @@
+name: Build and self-sign ER AutoChess Fan made
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'ERAutoChessFanMade_Source.zip'
+      - '.github/workflows/build-windows.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Install .NET 10 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Extract source archive
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $archive = Join-Path $env:GITHUB_WORKSPACE 'ERAutoChessFanMade_Source.zip'
+          if (-not (Test-Path -LiteralPath $archive)) { throw "Source archive not found: $archive" }
+          $extractRoot = Join-Path $env:RUNNER_TEMP 'er-auto-chess-source'
+          if (Test-Path -LiteralPath $extractRoot) { Remove-Item -LiteralPath $extractRoot -Recurse -Force }
+          Expand-Archive -LiteralPath $archive -DestinationPath $extractRoot -Force
+          $sourceDir = Join-Path $extractRoot 'ERAutoChessFanMade'
+          if (-not (Test-Path -LiteralPath (Join-Path $sourceDir 'build.ps1'))) {
+            throw 'The expected ERAutoChessFanMade/build.ps1 was not found in the source archive.'
+          }
+          "ERAC_SOURCE_DIR=$sourceDir" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+      - name: Create temporary self-signed code-signing certificate
+        id: signing
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $subject = 'CN=ER AutoChess Fan made (GitHub Actions Self-Signed)'
+          $cert = New-SelfSignedCertificate `
+            -Type CodeSigningCert `
+            -Subject $subject `
+            -FriendlyName 'ER AutoChess Fan made - GitHub Actions temporary signing' `
+            -CertStoreLocation 'Cert:\CurrentUser\My' `
+            -KeyAlgorithm RSA `
+            -KeyLength 3072 `
+            -HashAlgorithm SHA256 `
+            -KeyUsage DigitalSignature `
+            -KeyExportPolicy Exportable `
+            -NotAfter (Get-Date).AddYears(3)
+
+          if (-not $cert.HasPrivateKey) { throw 'The temporary certificate was created without a private key.' }
+          $pfxPath = Join-Path $env:RUNNER_TEMP 'er-auto-chess-github-signing.pfx'
+          $cerPath = Join-Path $env:RUNNER_TEMP 'ERAutoChessFanMade-GitHubActions.cer'
+          $password = [Guid]::NewGuid().ToString('N') + [Guid]::NewGuid().ToString('N')
+          $securePassword = ConvertTo-SecureString -String $password -AsPlainText -Force
+          Export-PfxCertificate -Cert $cert -FilePath $pfxPath -Password $securePassword -Force | Out-Null
+          Export-Certificate -Cert $cert -FilePath $cerPath -Force | Out-Null
+          Import-Certificate -FilePath $cerPath -CertStoreLocation 'Cert:\CurrentUser\Root' | Out-Null
+
+          Write-Output "::add-mask::$password"
+          "ERAC_SIGN_PFX_PATH=$pfxPath" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "ERAC_SIGN_PFX_PASSWORD=$password" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "ERAC_SIGN_PUBLIC_CERT_PATH=$cerPath" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "ERAC_SIGN_CERT_THUMBPRINT=$($cert.Thumbprint)" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          Write-Host "Temporary signing certificate created: $($cert.Subject)"
+
+      - name: Build and Authenticode-sign Windows x64 executable
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & (Join-Path $env:ERAC_SOURCE_DIR 'build.ps1')
+
+      - name: Package and verify signed build
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $output = Join-Path $env:ERAC_SOURCE_DIR 'publish\win-x64'
+          if (-not (Test-Path -LiteralPath $output)) { throw "Build output folder not found: $output" }
+          Copy-Item -LiteralPath $env:ERAC_SIGN_PUBLIC_CERT_PATH -Destination (Join-Path $output 'ERAutoChessFanMade-GitHubActions.cer') -Force
+          Copy-Item -LiteralPath (Join-Path $env:ERAC_SOURCE_DIR 'scripts\Trust-GitHubBuildCertificate.ps1') -Destination (Join-Path $output 'Trust-GitHubBuildCertificate.ps1') -Force
+          Copy-Item -LiteralPath (Join-Path $env:ERAC_SOURCE_DIR 'trust-github-build-cert.bat') -Destination (Join-Path $output 'Trust-GitHubBuildCertificate.bat') -Force
+
+          $exe = Join-Path $output 'ER AutoChess Fan made.exe'
+          if (-not (Test-Path -LiteralPath $exe)) { throw "EXE not found: $exe" }
+          $signature = Get-AuthenticodeSignature -FilePath $exe
+          if ($signature.Status -ne 'Valid') { throw "Authenticode signature is not valid: $($signature.Status) - $($signature.StatusMessage)" }
+          if ($signature.SignerCertificate.Thumbprint -ne $env:ERAC_SIGN_CERT_THUMBPRINT) { throw 'The EXE signer does not match this workflow run certificate.' }
+
+          $lines = @()
+          foreach ($file in @($exe, (Join-Path $output 'ERAutoChessFanMade-GitHubActions.cer'))) {
+            $hash = Get-FileHash -LiteralPath $file -Algorithm SHA256
+            $lines += ('{0}  {1}' -f $hash.Hash, (Split-Path $file -Leaf))
+          }
+          [IO.File]::WriteAllLines((Join-Path $output 'SHA256SUMS.txt'), $lines)
+          Write-Host 'Signed executable and certificate verified.' -ForegroundColor Green
+
+      - name: Upload signed Windows x64 build
+        uses: actions/upload-artifact@v4
+        with:
+          name: ER-AutoChess-Fan-made-win-x64
+          path: ${{ runner.temp }}/er-auto-chess-source/ERAutoChessFanMade/publish/win-x64/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 30
+
+      - name: Remove temporary signing certificate and private key
+        if: always()
+        shell: pwsh
+        run: |
+          $thumbprint = $env:ERAC_SIGN_CERT_THUMBPRINT
+          if (-not [string]::IsNullOrWhiteSpace($thumbprint)) {
+            foreach ($storeName in @('My', 'Root', 'TrustedPublisher')) {
+              $storePath = "Cert:\CurrentUser\$storeName"
+              if (Test-Path $storePath) {
+                Get-ChildItem -Path $storePath | Where-Object Thumbprint -eq $thumbprint | ForEach-Object {
+                  Remove-Item -LiteralPath (Join-Path $storePath $_.Thumbprint) -Force -ErrorAction SilentlyContinue
+                }
+              }
+            }
+          }
+          foreach ($path in @($env:ERAC_SIGN_PFX_PATH, $env:ERAC_SIGN_PUBLIC_CERT_PATH)) {
+            if (-not [string]::IsNullOrWhiteSpace($path) -and (Test-Path -LiteralPath $path)) {
+              Remove-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
+            }
+          }
