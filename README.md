@@ -15,5 +15,7 @@
 
 🔗 바로가기
 👉 게임 플레이 (PC · 모바일): https://erautochess.erworlds.app/
+
 💬 공식 디스코드: https://discord.gg/s8reUarf9C
+
 📺 제작자(량립님) 유튜브: https://www.youtube.com/@Ryanrip
