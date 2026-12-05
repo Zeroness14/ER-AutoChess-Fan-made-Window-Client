@@ -12,3 +12,8 @@
 주의: 자체 서명 인증서는 Windows에서 기본 신뢰되지 않습니다. EXE와 CER의 출처를 확인한 뒤에만 본인 PC에 공개 인증서를 설치하세요. SmartScreen 경고가 사라진다는 보장은 없습니다. Microsoft Edge WebView2 Runtime도 필요합니다.
 
 이 프로그램은 ER AutoChess 웹사이트를 WebView2 창에서 실행하는 비공식 팬 제작 런처입니다. 원 사이트 운영자와 제휴·공식 관계가 없습니다.
+
+🔗 바로가기
+👉 게임 플레이 (PC · 모바일): https://erautochess.erworlds.app/
+💬 공식 디스코드: https://discord.gg/s8reUarf9C
+📺 제작자(량립님) 유튜브: https://www.youtube.com/@Ryanrip
