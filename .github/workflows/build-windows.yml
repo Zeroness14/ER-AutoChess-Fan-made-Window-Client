@@ -1,112 +1,67 @@
-name: Build and self-sign ER AutoChess Fan made
+name: Build ER AutoChess Fan made
 
 on:
   push:
-    branches: [main]
-    paths:
-      - 'ERAutoChessFanMade/**'
-      - 'README.md'
-      - '.github/workflows/build-windows.yml'
+    branches:
+      - main
   workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
-  build-windows:
+  build:
     runs-on: windows-latest
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Install .NET 10 SDK
-        uses: actions/setup-dotnet@v4
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 10.0.x
-
-      - name: Build Windows x64 single-file app
+      - name: Build
+        shell: pwsh
+        run: ./ERAutoChessFanMade/build.ps1
+      - name: Create temporary self-signed certificate
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          & "$env:GITHUB_WORKSPACE\ERAutoChessFanMade\build.ps1"
-
-      - name: Create temporary self-signed code-signing certificate
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject 'CN=ER AutoChess Fan made (Self-Signed)' -FriendlyName 'ER AutoChess Fan made - temporary GitHub build certificate' -CertStoreLocation 'Cert:\CurrentUser\My' -KeyAlgorithm RSA -KeyLength 3072 -HashAlgorithm SHA256 -KeyUsage DigitalSignature -KeyExportPolicy Exportable -NotAfter (Get-Date).AddYears(3)
-          $pfx = Join-Path $env:RUNNER_TEMP 'erac-signing.pfx'
-          $cer = Join-Path $env:RUNNER_TEMP 'ERAutoChessFanMade-GitHubActions.cer'
-          $password = [Guid]::NewGuid().ToString('N') + [Guid]::NewGuid().ToString('N')
+          $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject 'CN=ER AutoChess Fan made (Self-Signed)' -CertStoreLocation 'Cert:\CurrentUser\My' -KeyAlgorithm RSA -KeyLength 3072 -HashAlgorithm SHA256 -KeyUsage DigitalSignature -KeyExportPolicy Exportable -NotAfter (Get-Date).AddYears(3)
+          $pfx = Join-Path $env:RUNNER_TEMP 'signing.pfx'
+          $cer = Join-Path $env:GITHUB_WORKSPACE 'ERAutoChessFanMade/publish/win-x64/ERAutoChessFanMade-GitHubActions.cer'
+          $password = [Guid]::NewGuid().ToString('N')
           $secure = ConvertTo-SecureString $password -AsPlainText -Force
           Export-PfxCertificate -Cert $cert -FilePath $pfx -Password $secure -Force | Out-Null
           Export-Certificate -Cert $cert -FilePath $cer -Force | Out-Null
-          Import-Certificate -FilePath $cer -CertStoreLocation 'Cert:\CurrentUser\Root' | Out-Null
-          Import-Certificate -FilePath $cer -CertStoreLocation 'Cert:\CurrentUser\TrustedPublisher' | Out-Null
-          "ERAC_PFX=$pfx" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
-          "ERAC_CER=$cer" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
-          "ERAC_PASSWORD=$password" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
-          "ERAC_THUMBPRINT=$($cert.Thumbprint)" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
+          "PFX_PATH=$pfx" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
+          "PFX_PASSWORD=$password" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
+          "CERT_THUMBPRINT=$($cert.Thumbprint)" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
           Write-Output "::add-mask::$password"
-
-      - name: Sign executable with SHA-256 Authenticode
+      - name: Sign and verify
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $out = "$env:GITHUB_WORKSPACE\ERAutoChessFanMade\publish\win-x64"
+          $out = Join-Path $env:GITHUB_WORKSPACE 'ERAutoChessFanMade/publish/win-x64'
           $exe = Join-Path $out 'ER AutoChess Fan made.exe'
-          $sdk = Get-ChildItem 'C:\Program Files (x86)\Windows Kits\10\bin\*\x64\signtool.exe' | Sort-Object FullName -Descending | Select-Object -First 1
-          if (-not $sdk) { throw 'Windows SDK SignTool was not found.' }
-          & $sdk.FullName sign /fd SHA256 /f $env:ERAC_PFX /p $env:ERAC_PASSWORD /d 'ER AutoChess Fan made' $exe
+          $sdkRoot = 'C:\Program Files (x86)\Windows Kits\10\bin'
+          $signtool = Get-ChildItem -Path $sdkRoot -Filter signtool.exe -Recurse -ErrorAction SilentlyContinue | Where-Object { $_.FullName -match '\\x64\\signtool.exe$' } | Sort-Object FullName -Descending | Select-Object -First 1
+          if (-not $signtool) { throw 'SignTool not found in Windows SDK.' }
+          & $signtool.FullName sign /fd SHA256 /f $env:PFX_PATH /p $env:PFX_PASSWORD /d 'ER AutoChess Fan made' $exe
           if ($LASTEXITCODE -ne 0) { throw "SignTool failed: $LASTEXITCODE" }
-          $sig = Get-AuthenticodeSignature -FilePath $exe
-          if ($sig.Status -ne 'Valid') { throw "Signature validation failed: $($sig.Status) $($sig.StatusMessage)" }
-          if ($sig.SignerCertificate.Thumbprint -ne $env:ERAC_THUMBPRINT) { throw 'Unexpected signer certificate.' }
-          Copy-Item $env:ERAC_CER (Join-Path $out 'ERAutoChessFanMade-GitHubActions.cer')
-          $trustScript = @(
-            'param()',
-            '$ErrorActionPreference = ''Stop''',
-            '$cer = Join-Path $PSScriptRoot ''ERAutoChessFanMade-GitHubActions.cer''',
-            'if (-not (Test-Path $cer)) { throw ''Certificate file not found.'' }',
-            '$c = [System.Security.Cryptography.X509Certificates.X509Certificate2]::new($cer)',
-            'Write-Host "Certificate: $($c.Subject)"',
-            'Write-Host "Thumbprint: $($c.Thumbprint)"',
-            '$answer = Read-Host ''Install into CurrentUser Root and TrustedPublisher? Type TRUST to continue''',
-            'if ($answer -cne ''TRUST'') { Write-Host ''Cancelled.''; exit 1 }',
-            'Import-Certificate -FilePath $cer -CertStoreLocation ''Cert:\CurrentUser\Root'' | Out-Null',
-            'Import-Certificate -FilePath $cer -CertStoreLocation ''Cert:\CurrentUser\TrustedPublisher'' | Out-Null',
-            'Write-Host ''Certificate installed for this Windows user.'''
-          ) -join "`r`n"
-          Set-Content -Path (Join-Path $out 'Trust-GitHubBuildCertificate.ps1') -Value $trustScript -Encoding utf8
-          Set-Content -Path (Join-Path $out 'Trust-GitHubBuildCertificate.bat') -Value '@echo off
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0Trust-GitHubBuildCertificate.ps1"
-pause' -Encoding ascii
-          $hashes = @()
-          foreach ($file in @($exe, (Join-Path $out 'ERAutoChessFanMade-GitHubActions.cer'))) {
-            $h = Get-FileHash $file -Algorithm SHA256
-            $hashes += "$($h.Hash)  $(Split-Path $file -Leaf)"
-          }
-          Set-Content -Path (Join-Path $out 'SHA256SUMS.txt') -Value $hashes -Encoding ascii
-
-      - name: Upload signed build artifact
+          $signature = Get-AuthenticodeSignature $exe
+          if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Thumbprint -ne $env:CERT_THUMBPRINT) { throw "Signature verification failed: $($signature.Status)" }
+          $hash = (Get-FileHash $exe -Algorithm SHA256).Hash
+          "$hash  ER AutoChess Fan made.exe" | Set-Content (Join-Path $out 'SHA256SUMS.txt') -Encoding ascii
+      - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
           name: ER-AutoChess-Fan-made-win-x64
           path: ERAutoChessFanMade/publish/win-x64/
           if-no-files-found: error
           retention-days: 30
-
-      - name: Remove temporary signing material
+      - name: Clean temporary private key
         if: always()
         shell: pwsh
         run: |
-          foreach ($path in @($env:ERAC_PFX, $env:ERAC_CER)) {
-            if ($path -and (Test-Path $path)) { Remove-Item $path -Force }
-          }
-          if ($env:ERAC_THUMBPRINT) {
-            foreach ($store in @('My','Root','TrustedPublisher')) {
-              Get-ChildItem "Cert:\CurrentUser\$store" -ErrorAction SilentlyContinue |
-                Where-Object Thumbprint -eq $env:ERAC_THUMBPRINT |
-                Remove-Item -Force -ErrorAction SilentlyContinue
-            }
+          if ($env:PFX_PATH -and (Test-Path $env:PFX_PATH)) { Remove-Item $env:PFX_PATH -Force }
+          if ($env:CERT_THUMBPRINT) {
+            Get-ChildItem Cert:\CurrentUser\My | Where-Object Thumbprint -eq $env:CERT_THUMBPRINT | Remove-Item -Force
           }
