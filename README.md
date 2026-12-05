@@ -3,7 +3,6 @@
 기존 저장소의 현재 소스 트리를 ER AutoChess 전용 Windows 클라이언트로 교체했습니다.
 
 - 프로젝트 소스: [ERAutoChessFanMade](ERAutoChessFanMade/)
-- Windows x64 자동 빌드: GitHub Actions의 **Build and self-sign ER AutoChess Fan made**
 - Microsoft Edge WebView2 Runtime도 필요합니다.
 
 이 프로그램은 ER AutoChess 웹사이트를 WebView2 창에서 실행하는 비공식 팬 제작 런처입니다. 원 사이트 운영자와 제휴·공식 관계가 없습니다.
