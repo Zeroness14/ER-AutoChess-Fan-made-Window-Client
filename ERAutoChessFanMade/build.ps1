@@ -5,7 +5,6 @@ $output = Join-Path $root 'publish\win-x64'
 
 # Download the actual website favicon and prepare the Windows ICO before compiling.
 & (Join-Path $root 'fetch-site-icon.ps1') -OutputPath (Join-Path $root 'erautochess.ico')
-if ($LASTEXITCODE -ne 0) { throw "Website icon preparation failed: $LASTEXITCODE" }
 if (-not (Test-Path (Join-Path $root 'erautochess.ico'))) { throw 'The website favicon was not created.' }
 
 if (Test-Path $output) { Remove-Item $output -Recurse -Force }
